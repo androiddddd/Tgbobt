@@ -144,7 +144,7 @@ def main():
     app.add_handler(ChatJoinRequestHandler(handle_join_request))
 
     # Задача 1: Отправка статистики раз в минуту
-    app.job_queue.run_repeating(send_statistics, interval=60)
+    app.job_queue.run_repeating(send_statistics, interval=3060)
 
     # Задача 2: Обновление конфига из файла раз в 10 минут (600 сек)
     app.job_queue.run_repeating(reload_config_job, interval=600)
