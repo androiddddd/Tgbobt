@@ -11,29 +11,11 @@ from telegram.ext import (
 )
 
 # --- ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ---
-FILTER_CONFIG = {}  # Сюда будут загружаться настройки
+CONFIG_FILE = "filter_config.txt"
+FILTER_CONFIG = {}
 BANNED_LANGS = {
     "ja", "ko", "hi", "id", "it", "ms", "pt", "hu", "pt-br", "es", "de", "fr",
     "zh-hant", "zh-hans", "fa", "ar", "tr", "en"
-}
-
-# --- ВСТРОЕННЫЕ НАСТРОЙКИ (вместо файла filter_config.txt) ---
-HARDCODED_CONFIG = {
-    "FolliAuto": 77,
-    "RentiAuto": 30,
-    "KaidzuAuto": 25,
-    "Жаб Стор": 45,
-    "Akki Stor": 55,
-    "кадзу заявы": 55,
-    "7к г7": 70,
-    "Akki Auto 3.3": 55,
-    "Retoricaly Auto": 33,
-    "микрочел авто": 33,
-    "Фогель долг гарант": 33,
-    "Fogell stor 06-07.02": 80,
-    "микро стор 02.02": 75,
-    "Андрей Фаптайм авто": 35,
-    "Андрей Авто": 35,
 }
 
 # --- НАСТРОЙКА ЛОГОВ ---
@@ -60,6 +42,38 @@ logging.getLogger("apscheduler.executors.default").setLevel(logging.WARNING)
 # Глобальные счётчики статистики
 declined_count = 0
 skipped_count = 0
+
+# --- ФУНКЦИЯ ЗАГРУЗКИ КОНФИГА ---
+def load_config_from_file():
+    new_config = {}
+    if not os.path.exists(CONFIG_FILE):
+        logging.warning(f"Файл {CONFIG_FILE} не найден! Работаем без фильтров.")
+        return new_config
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                try:
+                    link_part, percent_part = line.rsplit(":", 1)
+                    link_name = link_part.strip()
+                    percent = int(percent_part.strip())
+                    percent = max(0, min(100, percent))
+                    new_config[link_name] = percent
+                except ValueError:
+                    logging.error(f"Ошибка парсинга строки в конфиге: {line}")
+        return new_config
+    except Exception as e:
+        logging.error(f"Ошибка чтения конфига: {e}")
+        return {}
+
+async def reload_config_job(context: ContextTypes.DEFAULT_TYPE):
+    global FILTER_CONFIG
+    old_config = FILTER_CONFIG.copy()
+    FILTER_CONFIG = load_config_from_file()
+    if FILTER_CONFIG != old_config:
+        logging.info(f"♻️ Конфигурация обновлена! Текущие правила: {FILTER_CONFIG}")
 
 # --- ОБРАБОТЧИК ЗАЯВОК ---
 async def handle_join_request(update: ChatJoinRequest, context: ContextTypes.DEFAULT_TYPE):
@@ -120,7 +134,7 @@ async def send_statistics(context: ContextTypes.DEFAULT_TYPE):
 
 def main():
     global FILTER_CONFIG
-    FILTER_CONFIG = HARDCODED_CONFIG.copy()
+    FILTER_CONFIG = load_config_from_file()
     logging.info(f"Запуск с конфигом: {FILTER_CONFIG}")
 
     app = ApplicationBuilder() \
@@ -128,9 +142,12 @@ def main():
         .build()
 
     app.add_handler(ChatJoinRequestHandler(handle_join_request))
-    
-    # Задача: Отправка статистики раз в минуту
+
+    # Задача 1: Отправка статистики раз в минуту
     app.job_queue.run_repeating(send_statistics, interval=60)
+
+    # Задача 2: Обновление конфига из файла раз в 10 минут (600 сек)
+    app.job_queue.run_repeating(reload_config_job, interval=600)
 
     logging.info("Бот запущен.")
     app.run_polling()
